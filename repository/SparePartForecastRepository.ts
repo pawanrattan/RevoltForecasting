@@ -136,3 +136,14 @@ export async function saveWarehouseSnapshot(snapshotMonth: string, snapshotYear:
     `;
     await pool.execute(query, [snapshotMonth, snapshotYear, JSON.stringify(stockData)]);
 }
+
+// ─── Fetch BOM Procurement Plan from MySQL ───────────────────────────────────
+
+export async function fetchBomProcurementPlan() {
+    const query = `
+        SELECT item_code, inventory_level, moq, supplier_name
+        FROM bom_procurement_plan;
+    `;
+    const [rows] = await pool.execute<RowDataPacket[]>(query);
+    return rows;
+}

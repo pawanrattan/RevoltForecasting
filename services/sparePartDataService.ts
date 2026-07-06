@@ -4,7 +4,8 @@ import {
     fetchAllAvailableStock,
     fetchBomPivotRvBikes,
     fetchProductionPlanMonthly,
-    getWarehouseSnapshot
+    getWarehouseSnapshot,
+    fetchBomProcurementPlan
 } from "@/repository/SparePartForecastRepository";
 import { logger } from "@/utils/logger";
 import { calculateSparePartDemand } from "./geminiSparePartForecastService";
@@ -55,18 +56,20 @@ export async function sparePartApiData(forecastMonth: string, forecastYear: numb
 }
 
 /**
- * Fetches BOM pivot data and maps each part with warehouse quantity from monthly snapshot.
+ * Fetches BOM pivot data and maps each part with warehouse quantity from monthly snapshot
+ * and procurement plan data (inventory level, MOQ, supplier).
  */
 export async function getBomWithWarehouseStock() {
-    logger.info("SparePartDataService: Fetching BOM pivot + warehouse stock...");
+    logger.info("SparePartDataService: Fetching BOM pivot + warehouse stock + procurement plan...");
 
     const now = new Date();
     const currentMonth = now.toLocaleString('en-US', { month: 'long' });
     const currentYear = now.getFullYear();
 
-    const [bomPivotData, warehouseSnapshot] = await Promise.all([
+    const [bomPivotData, warehouseSnapshot, procurementPlan] = await Promise.all([
         fetchBomPivotRvBikes(),
         getWarehouseSnapshot(currentMonth, currentYear),
+        fetchBomProcurementPlan(),
     ]);
 
     let warehouseData: any[] = [];
@@ -105,9 +108,27 @@ export async function getBomWithWarehouseStock() {
         }
     }
 
+    // Build procurement plan lookup map by item_code
+    const procurementMap = new Map<string, {
+        inventoryLevel: number;
+        moq: number;
+        supplierName: string;
+    }>();
+
+    for (const row of procurementPlan) {
+        procurementMap.set(row.item_code, {
+            inventoryLevel: Number(row.inventory_level ?? 0),
+            moq: Number(row.moq ?? 0),
+            supplierName: row.supplier_name ?? '',
+        });
+    }
+
+    logger.info(`SparePartDataService: Procurement plan loaded. Total items: ${procurementMap.size}`);
+
     const result = bomPivotData.map((bomRow: any) => {
         const partNo = bomRow["Part No"] as string;
         const stock = warehouseMap.get(partNo);
+        const procurement = procurementMap.get(partNo);
 
         return {
             ...bomRow,
@@ -115,10 +136,13 @@ export async function getBomWithWarehouseStock() {
             "Committed Qty": stock?.committedQty ?? 0,
             "On Order Qty": stock?.onOrderQty ?? 0,
             "Available Qty": stock?.availableQty ?? 0,
+            "Inventory Level": procurement?.inventoryLevel ?? 0,
+            "MOQ": procurement?.moq ?? 0,
+            "Supplier Name": procurement?.supplierName ?? '',
         };
     });
 
-    logger.info(`SparePartDataService: BOM pivot mapped with stock. Total parts: ${result.length}`);
+    logger.info(`SparePartDataService: BOM pivot mapped with stock + procurement. Total parts: ${result.length}`);
     return result;
 }
 
